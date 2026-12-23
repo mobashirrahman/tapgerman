@@ -4,6 +4,20 @@ All notable changes to this project are documented here. This project follows [S
 
 ## [Unreleased]
 
+### Added
+
+- **Known-word model for German.** Subtitle words are now judged as known, learning, or new, and the one new word in an otherwise understood line is highlighted. The Words tab gains a level check (with made-up words mixed in, to correct for guessing) and **Update from Anki**, which counts TapGerman cards with an interval of 21 days or more as known. The dictionary card gains "I know this word" / "I don't know this word".
+- A bundled German lexicon of 20,000 lemmas and their inflected forms, built by `npm run lexicon`.
+
+### Changed
+
+- Known words are no longer dimmed; new words carry a dotted underline instead.
+- "Slow down flagged words" now also reacts to other forms of a saved German word.
+
+### Fixed
+
+- "Known %" counted only words you had saved, and compared their dictionary form with the text as written. Everyday words counted as unknown, *ging* never matched a saved *gehen*, and "1 new word" practically never appeared.
+
 ## [0.5.0] - 2026-10-05
 
 ### Changed

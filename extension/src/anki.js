@@ -401,6 +401,34 @@ export async function getLapsedWordStableIds(apiKey = "", opts = {}) {
   return notes.map((note) => note?.fields?.StableId?.value).filter(Boolean);
 }
 
+// Anki itself calls a card mature at an interval of 21 days; that is the bar for "known" here.
+const MATURE_DAYS = 21;
+
+/**
+ * Lemmas from TapGerman's own notes, split into known (mature) and learning. Only this note type is
+ * read — never the rest of the learner's collection.
+ */
+export async function getAnkiKnowledge(apiKey = "") {
+  const note = `note:"${escapeAnkiSearchValue(ANKI_MODEL)}"`;
+  const lemmasMatching = async (query) => {
+    const noteIds = await invokeAnki("findNotes", { query }, apiKey);
+    const lemmas = new Set();
+    // notesInfo renders every field, so a large collection is read in slices to stay in time.
+    for (let start = 0; start < noteIds.length; start += 500) {
+      const notes = await invokeAnki("notesInfo", { notes: noteIds.slice(start, start + 500) }, apiKey);
+      for (const info of notes) {
+        const lemma = stripHtmlTags(info?.fields?.Lemma?.value || info?.fields?.Surface?.value || "").trim();
+        if (lemma && (info.tags || []).includes("language::de")) lemmas.add(lemma);
+      }
+    }
+    return [...lemmas];
+  };
+  const known = await lemmasMatching(`${note} prop:ivl>=${MATURE_DAYS}`);
+  const mature = new Set(known);
+  const learning = (await lemmasMatching(note)).filter((lemma) => !mature.has(lemma));
+  return { known, learning };
+}
+
 export async function getAnkiStatus(apiKey = "") {
   const version = await invokeAnki("version", {}, apiKey);
   const decks = await invokeAnki("deckNames", {}, apiKey);

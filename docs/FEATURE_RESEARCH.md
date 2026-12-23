@@ -37,10 +37,10 @@ Verified against the current source, not the roadmap text.
 | Pronunciation audio + IPA on cards | Built (2026-08-09, beyond the original P0) |
 | Sense capping, word highlighting, night-mode-safe card | Built (2026-08-09) |
 | Transcript sidebar | Not started |
-| Known / learning / unknown colouring | Not started |
-| Frequency and CEFR metadata | Not started |
+| Known / learning / unknown colouring | Built (2026-12-23, German) |
+| Frequency and CEFR metadata | Frequency built (2026-12-23, German); CEFR not started |
 | Phrase and separable-verb selection | Not started |
-| Sense selection before saving | Not started |
+| Sense selection before saving | Built |
 | Health/diagnostic report | Not started |
 | Multi-anchor drift correction | Not started (linear offset only) |
 | Shadowing and pronunciation practice | Not started |
@@ -103,7 +103,7 @@ A second template on the existing note type, offered as a setting. Cloze is the 
 
 1. **Word-level or context-level cards?** Still unresolved from the card work. It determines whether `StableId` or `Surface` leads the note type, and whether a repeated word appends a sentence or creates a second card.
 2. **How much dictionary data ships locally?** Gates the frequency, CEFR, and offline items.
-3. **Does the known-word model read the whole collection or only the TapGerman deck?** Whole-collection is far more accurate and is what makes i+1 trustworthy, but it means reading notes the extension did not create — a privacy posture worth stating explicitly in the README before shipping.
+3. **Does the known-word model read the whole collection or only the TapGerman deck?** *Decided 2026-12-23: only TapGerman notes. A frequency-ranked level check supplies the breadth that reading the whole collection would have.* Whole-collection is far more accurate and is what makes i+1 trustworthy, but it means reading notes the extension did not create — a privacy posture worth stating explicitly in the README before shipping.
 
 ## Sources
 

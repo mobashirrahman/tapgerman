@@ -22,6 +22,7 @@
     "check": "node scripts/check-extension.js",
     "icons": "node scripts/generate-icons.js",
     "icons:check": "node scripts/generate-icons.js --check",
+    "lexicon": "node scripts/build-lexicon.js",
     "package": "node scripts/package-extension.js",
     "verify": "npm run check && npm run icons:check && npm test"
   }

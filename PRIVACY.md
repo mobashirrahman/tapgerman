@@ -2,7 +2,7 @@
 
 TapGerman is an open-source browser extension. It has no accounts, no analytics, no telemetry, and no server operated by the project.
 
-Last updated: 2026-08-09.
+Last updated: 2026-12-23.
 
 ## What TapGerman stores
 
@@ -10,6 +10,7 @@ All of the following stays in your browser's extension storage on your own machi
 
 - **Settings** — language and track choices, overlay size and position, and feature toggles.
 - **Saved vocabulary** — only words you explicitly save. Each entry keeps the word, the subtitle sentence it came from, the native-language line, the title, a deep link back to the scene, and a timestamp.
+- **What you know** — your estimated vocabulary size, your level-check answers, words you marked as known or unknown, and, if you use **Update from Anki**, the lemmas on your TapGerman cards. Judging which words are new happens entirely in your browser.
 - **A bounded translation cache** — SHA-256-keyed, size-limited, and expiring. It exists only when translation fallback is enabled.
 - **Optional API keys** — a LibreTranslate key and an AnkiConnect key, if you enter them. These are stored in extension-**local** storage, are excluded from browser sync, and are never included in the settings sent to a Prime Video content tab.
 
@@ -22,7 +23,7 @@ Nothing leaves your browser unless a feature you used requires it:
 | Destination | What is sent | When |
 | --- | --- | --- |
 | `kaikki.org` | The single word you clicked | Every dictionary lookup |
-| `127.0.0.1:8765` (AnkiConnect) | The card you chose to send, and your AnkiConnect key if set | Only when you test the connection or send a card |
+| `127.0.0.1:8765` (AnkiConnect) | The card you chose to send, and your AnkiConnect key if set | Only when you test the connection, send a card, open the Words tab, or choose **Update from Anki**, which reads your TapGerman cards and no others |
 | `api.mymemory.translated.net` | One subtitle sentence | Only if you enable translation fallback and no lower subtitle track is available |
 | LibreTranslate (hosted or self-hosted) | One subtitle sentence | Same as above, if you select LibreTranslate |
 

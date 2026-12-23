@@ -7,6 +7,7 @@ const referenced = new Set([
   manifest.background?.service_worker,
   manifest.action?.default_popup,
   manifest.options_page,
+  "data/de-lexicon.txt",
   ...Object.values(manifest.icons || {}),
   ...Object.values(manifest.action?.default_icon || {}),
   ...manifest.content_scripts.flatMap((entry) => [...(entry.js || []), ...(entry.css || [])])
