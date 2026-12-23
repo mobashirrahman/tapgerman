@@ -79,6 +79,16 @@ test("a word missing from the lexicon can still be saved or marked", () => {
   assert.equal(wordState(know({ marks: { [word]: "known" } }), word), "known");
 });
 
+test("evidence for a word missing from the lexicon covers its other forms", () => {
+  assert.deepEqual(lemmasFor(lexicon, "Freibetrag"), []);
+  const knowledge = know({ marks: { Freibetrag: "known" }, saved: ["Steuererklärungspflicht"] });
+  for (const form of ["Freibetrag", "Freibetrags", "Freibeträge", "Freibeträgen"]) {
+    assert.equal(wordState(knowledge, form), "known", form);
+  }
+  assert.equal(wordState(knowledge, "Steuererklärungspflichten"), "learning");
+  assert.equal(wordState(knowledge, "Freibetragsgrenze"), "new");
+});
+
 test("the one new word in an understood line is singled out", () => {
   const score = scoreText(know({ level: 500 }), "Ich habe die Rechnung nicht.");
   assert.equal(score.words[score.target].text, "Rechnung");

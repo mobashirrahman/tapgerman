@@ -103,13 +103,30 @@ export function buildKnowledge(lexicon, input = {}) {
   return { lexicon, evidence, level: Number.isFinite(level) && level !== null ? level : DEFAULT_LEVEL };
 }
 
+const NOUN_ENDINGS = ["", "s", "es", "e", "n", "en", "er", "ern"];
+
+/**
+ * Evidence for a word the lexicon does not list, usually a compound. Its forms are not listed
+ * either, so the endings a noun can take are tried: a saved "Freibetrag" has to cover
+ * "Freibetrags" and "Freibeträge".
+ */
+function unlistedEvidence(evidence, word) {
+  for (const ending of NOUN_ENDINGS) {
+    const stem = word.slice(0, word.length - ending.length);
+    if (!word.endsWith(ending) || (ending && stem.length < 4)) continue;
+    const state = evidence.get(stem) || (ending && evidence.get(stem.replace(/[äöü](?=[^äöü]*$)/u, (vowel) => vowel.normalize("NFD")[0])));
+    if (state) return state;
+  }
+  return evidence.get(word.toLowerCase());
+}
+
 /** "known", "learning" or "new", or "unrated" for anything that is not German vocabulary. */
 export function wordState(knowledge, token, sentenceStart = false) {
   const { lexicon, evidence, level } = knowledge;
   const word = normalizeToken(token);
   const lemmas = lemmasFor(lexicon, word, sentenceStart);
   if (!lemmas.length) {
-    const direct = evidence.get(word) || evidence.get(word.toLowerCase());
+    const direct = unlistedEvidence(evidence, word);
     if (direct) return direct;
     return word.length < 2 || /\p{N}/u.test(word) || lexicon.unrated.has(word.toLowerCase()) ? "unrated" : "new";
   }
