@@ -181,6 +181,26 @@ function weigh(readings, counts) {
   return mass;
 }
 
+/**
+ * Folds "Schluß" into "Schluss". The dictionary lists the spelling from before the 1996 reform as a
+ * lemma of its own, which would split both a word's frequency and what is known about it. Where the
+ * ß is still correct, as in "Spaß", it outnumbers the ss by far; old spellings at best tie with it.
+ */
+function mergeOldSpellings(readings, mass) {
+  const replacement = new Map();
+  for (const key of mass.keys()) {
+    const modern = key.replaceAll("ß", "ss");
+    if (modern === key || !mass.has(modern)) continue;
+    if (mass.get(key) > 3 * mass.get(modern)) replacement.set(modern, key);
+    else replacement.set(key, modern);
+  }
+  for (const [form, options] of readings) {
+    if (![...options.keys()].some((key) => replacement.has(key))) continue;
+    readings.set(form, new Map([...options.keys()].map((key) => [replacement.get(key) || key, 0])));
+  }
+  return replacement;
+}
+
 function encodeForm(lemma, form) {
   let shared = 0;
   while (shared < 35 && shared < lemma.length && lemma[shared] === form[shared]) shared += 1;
@@ -214,6 +234,7 @@ export async function buildLexicon(cache) {
   }
   for (const [form, key] of derived) readings.set(form, new Map([[key, 0]]));
 
+  const merged = mergeOldSpellings(readings, weigh(readings, counts));
   const mass = weigh(readings, counts);
   const ranked = [...mass].sort((a, b) => b[1] - a[1] || (a[0] < b[0] ? -1 : 1)).slice(0, MAX_LEMMAS);
   const forms = new Map(ranked.map(([key]) => [key, []]));
@@ -240,7 +261,7 @@ export async function buildLexicon(cache) {
     `= ${unrated.join(" ")}`,
     ""
   ];
-  return { text: lines.join("\n"), ranked, derived, unexplained, counts };
+  return { text: lines.join("\n"), ranked, derived, unexplained, counts, merged };
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {

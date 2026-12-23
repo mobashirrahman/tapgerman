@@ -31,6 +31,12 @@ test("inflected forms resolve to their lemma", () => {
   }
 });
 
+test("old and new spellings are one word", () => {
+  for (const [form, lemma] of [["daß", "dass"], ["Schluß", "Schluss"], ["Flüsse", "Fluss"], ["Zuschüsse", "Zuschuss"], ["Spass", "Spaß"]]) {
+    assert.deepEqual(lemmasFor(lexicon, form), [lemma], form);
+  }
+});
+
 test("capitals separate nouns from verbs, except at the start of a sentence", () => {
   assert.deepEqual(lemmasFor(lexicon, "Waren"), ["Ware"]);
   assert.deepEqual(lemmasFor(lexicon, "waren"), ["sein"]);
