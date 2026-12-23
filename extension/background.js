@@ -1,6 +1,7 @@
 import { parseSrt, parseTtml, parseWebVtt } from "./src/subtitles.js";
 import { lookupWord } from "./src/dictionary.js";
-import { addCardToAnki, buildAnkiStableId, getAnkiStatus, getLapsedWordStableIds } from "./src/anki.js";
+import { addCardToAnki, buildAnkiStableId, getAnkiKnowledge, getAnkiStatus, getLapsedWordStableIds } from "./src/anki.js";
+import { buildKnowledge, estimateLevel, evidenceKey, makeLevelCheck, parseLexicon, scoreText } from "./src/known-words.js";
 import {
   isAllowedSubtitleUrl,
   isPrimePlayerUrl,
@@ -112,9 +113,81 @@ async function upsertVocabulary(card) {
     else vocabulary.unshift(item);
     const bounded = vocabulary.slice(0, 2000);
     while (JSON.stringify(bounded).length > 4 * 1024 * 1024) bounded.pop();
-    await chrome.storage.local.set({ vocabulary: bounded });
+    const writes = { vocabulary: bounded };
+    // Saving a word means it needed looking up, so it withdraws an earlier "I know this".
+    const knowledge = await readKnownWords();
+    const lexicon = item.languageCode === "de" ? await loadLexicon().catch(() => null) : null;
+    const key = lexicon ? evidenceKey(lexicon, item.lemma || item.word) : "";
+    if (Object.hasOwn(knowledge.marks, key)) {
+      delete knowledge.marks[key];
+      writes[KNOWN_WORDS_KEY] = knowledge;
+    }
+    await chrome.storage.local.set(writes);
     return item;
   });
+}
+
+const KNOWN_WORDS_KEY = "knownWords";
+const MAX_MARKS = 20_000;
+const NO_KNOWLEDGE = { level: null, checkedAt: 0, checked: {}, marks: {}, anki: { known: [], learning: [], syncedAt: 0 } };
+
+let lexiconPromise = null;
+function loadLexicon() {
+  lexiconPromise ||= fetch(chrome.runtime.getURL("data/de-lexicon.txt"))
+    .then((response) => response.text())
+    .then(parseLexicon)
+    .catch((error) => {
+      lexiconPromise = null; // let the next request retry rather than caching the failure
+      throw error;
+    });
+  return lexiconPromise;
+}
+
+async function readKnownWords() {
+  const { [KNOWN_WORDS_KEY]: stored } = await chrome.storage.local.get(KNOWN_WORDS_KEY);
+  return { ...structuredClone(NO_KNOWLEDGE), ...(stored && typeof stored === "object" ? stored : {}) };
+}
+
+function updateKnownWords(change) {
+  return withVocabMutex(async () => {
+    const knowledge = await readKnownWords();
+    change(knowledge);
+    await chrome.storage.local.set({ [KNOWN_WORDS_KEY]: knowledge });
+    return knowledge;
+  });
+}
+
+// Rebuilt only when its inputs change: every subtitle line asks for it.
+let knowledgePromise = null;
+chrome.storage.onChanged.addListener((changes, area) => {
+  if (area === "local" && (changes.vocabulary || changes[KNOWN_WORDS_KEY])) knowledgePromise = null;
+});
+function currentKnowledge() {
+  knowledgePromise ||= (async () => {
+    const [lexicon, stored, { vocabulary }] = await Promise.all([
+      loadLexicon(),
+      readKnownWords(),
+      chrome.storage.local.get("vocabulary")
+    ]);
+    const saved = (Array.isArray(vocabulary) ? vocabulary : [])
+      .filter((entry) => entry?.languageCode === "de")
+      .map((entry) => entry.lemma || entry.word);
+    return buildKnowledge(lexicon, { ...stored, saved });
+  })().catch((error) => {
+    knowledgePromise = null;
+    throw error;
+  });
+  return knowledgePromise;
+}
+
+function knowledgeSummary(stored) {
+  return {
+    level: buildKnowledge({ byLemma: new Map(), byForm: new Map() }, { level: stored.level }).level,
+    checked: stored.level !== null,
+    ankiKnown: stored.anki.known.length,
+    ankiLearning: stored.anki.learning.length,
+    ankiSyncedAt: stored.anki.syncedAt
+  };
 }
 
 if (typeof chrome.storage.local.setAccessLevel === "function") {
@@ -535,15 +608,57 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         const words = [...new Set(vocabulary.flatMap((entry) => [entry?.word, entry?.lemma]).filter(Boolean))];
         return { ok: true, words };
       }
-      case "GET_KNOWN_LEMMAS": {
-        // Lemmas the learner has saved — i.e. words they once had to look up. Used by the
-        // overlay's per-cue i+1 readout. Same sender gate and same lemma-only shape as
-        // GET_FLAGGED_WORDS; sentence/context fields never leave the worker.
-        if (!(isPrimeContent(sender) || isDemoPage(sender))) throw new Error("Known words are only available in the subtitle overlay.");
-        const stored = await chrome.storage.local.get("vocabulary");
-        const vocabulary = Array.isArray(stored.vocabulary) ? stored.vocabulary : [];
-        const lemmas = [...new Set(vocabulary.map((entry) => entry.lemma).filter(Boolean))].slice(0, 5000);
-        return { ok: true, lemmas };
+      case "SCORE_LINE": {
+        // The word list and the learner's evidence stay here; the overlay gets back only a state
+        // per word of the line it already has on screen.
+        if (!(isPrimeContent(sender) || isDemoPage(sender))) throw new Error("Lines are only scored for the subtitle overlay.");
+        const { learningLanguage } = await getSettings();
+        if (learningLanguage.split("-")[0] !== "de") return { ok: true, score: null };
+        return { ok: true, score: scoreText(await currentKnowledge(), boundedText(message.text, 2000, "Subtitle line")) };
+      }
+      case "MARK_WORD": {
+        if (!(isPrimeContent(sender) || isDemoPage(sender))) throw new Error("Words can only be marked from the subtitle overlay.");
+        if (!["known", "new"].includes(message.state)) throw new Error("Unknown word state.");
+        const word = boundedText(message.word, 120, "Word").trim();
+        if (!word) throw new Error("A word is required.");
+        const key = evidenceKey(await loadLexicon(), word);
+        await updateKnownWords((knowledge) => {
+          delete knowledge.marks[key]; // re-adding moves it to the end, so the oldest marks are the ones dropped
+          knowledge.marks = Object.fromEntries([...Object.entries(knowledge.marks), [key, message.state]].slice(-MAX_MARKS));
+        });
+        return { ok: true };
+      }
+      case "GET_KNOWLEDGE": {
+        if (!isSetupPage(sender)) throw new Error("Your level is only available in the TapGerman popup.");
+        return { ok: true, knowledge: knowledgeSummary(await readKnownWords()) };
+      }
+      case "START_LEVEL_CHECK": {
+        if (!isSetupPage(sender)) throw new Error("The level check is only available in the TapGerman popup.");
+        return { ok: true, items: makeLevelCheck(await loadLexicon()) };
+      }
+      case "FINISH_LEVEL_CHECK": {
+        if (!isSetupPage(sender)) throw new Error("The level check is only available in the TapGerman popup.");
+        const answers = (Array.isArray(message.answers) ? message.answers : []).slice(0, 200).map((answer) => ({
+          word: boundedText(answer?.word, 120, "Word"),
+          band: Number(answer.band),
+          real: answer.real === true,
+          known: answer.known === true
+        }));
+        if (!answers.some((answer) => answer.real)) throw new Error("Answer a few words first.");
+        const knowledge = await updateKnownWords((stored) => {
+          stored.level = estimateLevel(answers);
+          stored.checkedAt = Date.now();
+          stored.checked = Object.fromEntries(answers.filter((answer) => answer.real).map((answer) => [answer.word, answer.known]));
+        });
+        return { ok: true, knowledge: knowledgeSummary(knowledge) };
+      }
+      case "SYNC_ANKI_KNOWLEDGE": {
+        if (!isSetupPage(sender)) throw new Error("Anki progress can only be read from the TapGerman popup.");
+        const anki = await getAnkiKnowledge(ankiApiKeyFor(await getSettings()));
+        const knowledge = await updateKnownWords((stored) => {
+          stored.anki = { ...anki, syncedAt: Date.now() };
+        });
+        return { ok: true, knowledge: knowledgeSummary(knowledge) };
       }
       case "GET_VOCABULARY": {
         if (!isSetupPage(sender)) throw new Error("The vocabulary list is only available in the TapGerman popup.");

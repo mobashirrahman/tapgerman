@@ -41,7 +41,7 @@
     lastNativeText: "",
     lookupCard: null,
     flaggedWordSet: new Set(),
-    knownLemmaSet: new Set(),
+    lineScores: new Map(),
     dictationTargetText: "",
     dictationTargetCue: null,
     dictationReplaying: false,
@@ -159,7 +159,7 @@
         .diff-missing{color:#ff8f7a;text-decoration:line-through;opacity:.85}
         .diff-extra{color:#9aa6b8;text-decoration:line-through}
         .word{all:unset;display:inline;cursor:pointer;border-radius:.16em;padding:0 .025em;pointer-events:auto;transition:background .12s,color .12s,transform .12s}
-        .word.known{opacity:.55} .word.learning{border-bottom:2px solid #f7b32b} .learning.i-plus-one{outline:2px solid #53d18c;outline-offset:4px}
+        .word.new{border-bottom:2px dotted rgba(255,255,255,.55)} .word.learning{border-bottom:2px solid #f7b32b} .word.i-plus-one{border-bottom:2px solid #53d18c;background:rgba(83,209,140,.24)}
         .word:hover,.word:focus-visible{background:#f7b32b;color:#121820;outline:2px solid rgba(255,255,255,.8);outline-offset:1px;transform:translateY(-1px)}
         .status{position:absolute;top:18px;left:18px;display:flex;align-items:center;gap:8px;padding:7px 11px;border:1px solid rgba(255,255,255,.14);border-radius:999px;background:rgba(5,11,20,.78);box-shadow:0 8px 28px rgba(0,0,0,.25);font:600 12px/1.2 Inter,system-ui,sans-serif;color:#e7eef8;opacity:0;transform:translateY(-4px);transition:.2s}
         .status.visible{opacity:1;transform:none}
@@ -174,6 +174,7 @@
         .definition{margin:6px 0;color:#1b293c;list-style:none}.definition::before{content:counter(list-item) ". ";color:#9b6a0d;font-weight:700}.sense-choice{display:flex;gap:7px;align-items:baseline;cursor:pointer}.sense-choice input{accent-color:#9b6a0d;margin:0}.example{margin:6px 0 0 13px;padding-left:10px;border-left:2px solid #dfe5ed;color:#526176;font-size:12px}.example em{display:block;color:#77869a}
         .context{margin:12px 0;padding:11px 12px;border-radius:12px;background:#f0f4f8;color:#25344a}.context strong{display:block;color:#111c2d;margin-bottom:3px}.context .translation{color:#66758a;margin-top:4px}
         .actions{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:13px}.action{appearance:none;border:0;border-radius:11px;padding:10px 12px;cursor:pointer;font-weight:720;background:#162238;color:#fff}.action.primary{background:#f7b32b;color:#1b1609}.action:hover{filter:brightness(1.05)}.action:disabled{opacity:.55;cursor:wait}
+        .knowledge{width:100%;margin-top:8px;background:#edf1f6;color:#26354a}
         .source{display:block;margin-top:12px;color:#61728a;font-size:11px}.source a{color:#345f9c}.error{padding:12px;border-radius:10px;background:#fff0ef;color:#9b2c28}.loading{color:#637188;padding:10px 0}
         .toast{position:absolute;right:18px;top:18px;max-width:360px;padding:11px 14px;border-radius:12px;background:#111d30;color:#fff;box-shadow:0 14px 40px rgba(0,0,0,.35);font:600 13px/1.35 Inter,system-ui,sans-serif;opacity:0;transform:translateY(-6px);transition:.2s}.toast.visible{opacity:1;transform:none}.toast.error{background:#8b2724;color:#fff}
         @media (max-width:700px){.learning{font-size:calc(22px * var(--pl-scale,1))}.native{font-size:calc(17px * var(--pl-scale,1))}.subtitles{width:96vw}}
@@ -358,19 +359,62 @@
     return String(value ?? "").normalize("NFKC").trim().toLowerCase();
   }
 
-  // Flags a word the learner has previously saved (i.e. already found hard enough to look up) —
-  // deliberately the opposite of a "known words" set. Checking for absence from a known-word list
-  // would slow down nearly every real cue, since most common words (articles, "und", "ist", ...)
-  // are never individually saved.
+  // The words the learner has saved, as written. German lines are judged by scoreLine() instead,
+  // which also recognises other forms of a saved word; this covers every other language.
   // chrome.storage.local is restricted to trusted contexts by the service worker, so the overlay
   // asks it for the word list rather than reading storage directly.
   async function loadFlaggedWordSet() {
-    const [{ words }, { lemmas }] = await Promise.all([
-      sendMessage({ type: "GET_FLAGGED_WORDS" }, 4000),
-      sendMessage({ type: "GET_KNOWN_LEMMAS" }, 4000)
-    ]);
+    const { words } = await sendMessage({ type: "GET_FLAGGED_WORDS" }, 4000);
     state.flaggedWordSet = new Set(words.map(normalizeFlagToken));
-    state.knownLemmaSet = new Set(lemmas.map(normalizeFlagToken));
+  }
+
+  // Asks the service worker how well the learner knows each word of a line. The answer arrives
+  // after the line is drawn, so the line is never held back for it; the next line is asked for
+  // early (see updateCues) so that in ordinary playback it is already here.
+  function scoreLine(text) {
+    if (!text || baseLanguage(state.settings.learningLanguage) !== "de" || state.lineScores.has(text)) return;
+    const scores = state.lineScores;
+    scores.set(text, null);
+    while (scores.size > 250) scores.delete(scores.keys().next().value);
+    sendMessage({ type: "SCORE_LINE", text: text.slice(0, 2000) }, 6000)
+      .then(({ score }) => {
+        if (state.lineScores !== scores || !score) return;
+        scores.set(text, score);
+        if (state.learningCue?.text === text) applyLineScore(text, true);
+      })
+      .catch(() => scores.delete(text));
+  }
+
+  function applyLineScore(text, announce) {
+    const score = state.lineScores.get(text);
+    const line = state.elements.learning;
+    if (!score || line?.dataset.text !== text) return;
+    const buttons = [...line.querySelectorAll("button.word")];
+    // Both sides segment with Intl.Segmenter, but colouring the wrong word is worse than none.
+    if (buttons.length !== score.words.length) return;
+    buttons.forEach((button, index) => {
+      const wordState = score.words[index].state;
+      button.dataset.state = wordState;
+      button.className = ["new", "learning"].includes(wordState) ? `word ${wordState}` : "word";
+      button.classList.toggle("i-plus-one", index === score.target);
+    });
+    setAdaptiveRate(score.learningCount > 0);
+    if (announce && score.percent !== null) {
+      showStatus(score.target >= 0 ? `1 new word: ${score.words[score.target].text}` : `You know ${score.percent}% of this line`, 1800);
+    }
+  }
+
+  function setAdaptiveRate(slow) {
+    if (!state.settings.adaptiveSpeed || !state.video?.isConnected) return;
+    const targetRate = slow ? 0.85 : 1;
+    if (state.video.playbackRate !== targetRate) state.video.playbackRate = targetRate;
+  }
+
+  // What the learner knows has changed, so every cached judgement is stale.
+  function refreshKnowledge() {
+    state.lineScores = new Map();
+    loadFlaggedWordSet().catch(() => {});
+    scoreLine(state.learningCue?.text);
   }
 
   // Hand-duplicated from src/dictation.js's diffWords (content.js cannot import from src/, so this
@@ -489,10 +533,8 @@
       }
       const button = document.createElement("button");
       button.type = "button";
-      // Word states come from the local model: "learning" = previously saved (flagged hard),
-      // "known" = a lemma the learner once looked up. Pure highlighting — no auto-pause/jump.
+      // Provisional: applyLineScore() replaces this once the line has been judged.
       button.className = state.flaggedWordSet.has(normalizeFlagToken(token.value)) ? "word learning" : "word";
-      if (state.knownLemmaSet.has(normalizeFlagToken(token.value))) button.classList.add("known");
       button.textContent = token.value;
       button.dataset.word = token.value;
       button.setAttribute("aria-label", `Define ${token.value}`);
@@ -585,36 +627,17 @@
 
     state.learningCue = learningCue;
     state.nativeCue = nativeCue;
-    if (state.settings.adaptiveSpeed && video && cueKey !== state.lastLearningKey) {
-      const hasFlaggedWord = tokenize(learningText, state.settings.learningLanguage).some(
-        (token) => token.word && token.value.length >= 2 && state.flaggedWordSet.has(normalizeFlagToken(token.value))
+    const cueChanged = cueKey !== state.lastLearningKey;
+    if (cueChanged) {
+      setAdaptiveRate(
+        wordTokens(learningText).some((word) => word.length >= 2 && state.flaggedWordSet.has(normalizeFlagToken(word)))
       );
-      const targetRate = hasFlaggedWord ? 0.85 : 1;
-      if (video.playbackRate !== targetRate) video.playbackRate = targetRate;
     }
     renderLearningLine(learningText);
-
-    // Per-cue reading-level readout: how much of this line sits inside the learner's local
-    // vocabulary, and when the line is exactly one unknown word past it — the classic i+1
-    // sweet spot. Words never saved are neither known nor learning: absence from both sets
-    // must stay neutral, since most function words are never individually saved.
-    if (learningText && state.elements.statusText) {
-      const tokens = wordTokens(learningText);
-      const knownCount = tokens.filter((word) => state.knownLemmaSet.has(normalizeFlagToken(word))).length;
-      const unknownTokens = tokens.filter((word) => !state.knownLemmaSet.has(normalizeFlagToken(word)));
-      const knownPercent = tokens.length ? Math.round((knownCount / tokens.length) * 100) : 0;
-      // i+1 only for the single genuinely unsaved unknown — a case-variant of a flagged word
-      // already carries the learning class and does not count as new.
-      const flaggedUnknown = unknownTokens.some((word) => state.flaggedWordSet.has(normalizeFlagToken(word)));
-      const isIPlusOne = unknownTokens.length === 1 && !flaggedUnknown && tokens.length > 1;
-      if (isIPlusOne) {
-        const target = unknownTokens[0];
-        const button = [...state.elements.learning.querySelectorAll("button.word")].find(
-          (node) => (node.dataset.word || "").toLowerCase() === target.toLowerCase()
-        );
-        button?.classList.add("i-plus-one");
-      }
-      showStatus(isIPlusOne ? "1 new word" : `Known ${knownPercent}%`, 1800);
+    if (cueChanged && learningText) {
+      applyLineScore(learningText, true);
+      scoreLine(learningText);
+      scoreLine(learningTrack?.cues.find((cue) => cue.start > learningCue.start)?.text);
     }
 
     if (nativeCue?.text) {
@@ -905,8 +928,7 @@
         await sendMessage({ type: "SAVE_WORD", card: withChosenSense() });
         save.textContent = "Saved";
         showToast(`${result.word} saved to your word list.`);
-        // Newly saved words should slow their next line down without waiting for a page reload.
-        loadFlaggedWordSet().catch(() => {});
+        refreshKnowledge();
       } catch (error) {
         showToast(error.message, true);
       } finally {
@@ -927,6 +949,7 @@
             ? `Added this sentence to your existing ${result.word} card.`
             : `${result.word} added to Anki.`
         );
+        refreshKnowledge();
       } catch (error) {
         anki.textContent = "Send to Anki";
         showToast(error.message, true);
@@ -936,6 +959,8 @@
     });
     actions.append(save, anki);
     popover.append(actions);
+    const wordState = state.popoverAnchor?.dataset.state;
+    if (wordState && wordState !== "unrated") popover.append(knowledgeButton(result, wordState));
 
     const source = element("small", "source");
     source.append(document.createTextNode("Definitions: "));
@@ -955,6 +980,27 @@
     // Keyboard users land on Close first — the popover is dialog-like, and the entry list is
     // plain text. Focus returns to the word anchor when it closes (see closePopover).
     close.focus();
+  }
+
+  // The model starts from an estimate, so correcting it has to be one click from where it is wrong.
+  function knowledgeButton(result, wordState) {
+    const next = wordState === "known" ? "new" : "known";
+    const button = element("button", "action knowledge", next === "known" ? "I know this word" : "I don’t know this word");
+    button.type = "button";
+    button.addEventListener("click", async (event) => {
+      if (!event.isTrusted) return;
+      button.disabled = true;
+      try {
+        await sendMessage({ type: "MARK_WORD", word: result.lemma || result.word, state: next });
+        showToast(next === "known" ? `${result.word} counts as known.` : `${result.word} counts as new.`);
+        refreshKnowledge();
+        closePopover();
+      } catch (error) {
+        showToast(error.message, true);
+        button.disabled = false;
+      }
+    });
+    return button;
   }
 
   function formatTime(seconds) {
@@ -1241,6 +1287,11 @@
           domain: location.hostname
         }
       });
+      return;
+    }
+    if (message?.type === "KNOWLEDGE_CHANGED") {
+      refreshKnowledge();
+      sendResponse({ ok: true });
       return;
     }
     if (message?.type === "REPLAY_CURRENT") {

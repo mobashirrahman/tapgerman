@@ -85,6 +85,27 @@
       </section>
 
       <section id="tab-words" class="panel" role="tabpanel" aria-labelledby="tab-words-button">
+        <div id="knowledge-panel" class="knowledge-panel" hidden>
+          <div id="knowledge-summary">
+            <h2>Your German</h2>
+            <p id="knowledge-level"></p>
+            <p id="knowledge-anki" class="muted"></p>
+            <div class="knowledge-actions">
+              <button id="start-check" class="primary" type="button">Check my level</button>
+              <button id="sync-anki" class="secondary" type="button">Update from Anki</button>
+            </div>
+          </div>
+          <div id="level-check" hidden>
+            <p class="muted">Do you know what this word means? Some of them are made up, so only say yes if you’re sure.</p>
+            <p id="check-word" class="check-word" lang="de" aria-live="polite"></p>
+            <div class="knowledge-actions">
+              <button id="check-yes" class="primary" type="button">I know it</button>
+              <button id="check-no" class="secondary" type="button">I don’t</button>
+              <button id="check-cancel" class="tiny" type="button">Cancel</button>
+            </div>
+            <progress id="check-progress" max="1" value="0" aria-label="Level check progress"></progress>
+          </div>
+        </div>
         <div id="lapsed-panel" class="lapsed-panel" hidden>
           <div class="section-head compact">
             <div><h2>Struggling in Anki</h2><p>Cards you rated “Again” today. Jump back to the scene they came from.</p></div>

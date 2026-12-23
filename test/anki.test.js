@@ -14,6 +14,7 @@ import {
   escapeHtml,
   findExistingAnkiNote,
   findLapsedNoteIds,
+  getAnkiKnowledge,
   getLapsedWordStableIds,
   highlightSurface,
   normalizeAnkiPermission,
@@ -543,4 +544,24 @@ test("getLapsedWordStableIds extracts each lapsed note's StableId field", async 
 
   const stableIds = await getLapsedWordStableIds("secret", { deckName: "TapGerman" });
   assert.deepEqual(stableIds, ["tapgerman-v1-abc123"]);
+});
+
+test("Anki progress splits TapGerman's German notes into known and learning", async (context) => {
+  const originalFetch = globalThis.fetch;
+  context.after(() => {
+    globalThis.fetch = originalFetch;
+  });
+  const note = (lemma, tag = "language::de") => ({ tags: ["tapgerman", tag], fields: { Lemma: { value: lemma } } });
+  const notes = { 1: note("gehen"), 2: note("<b>Haus</b>"), 3: note("casa", "language::es"), 4: note("gehen") };
+  const queries = [];
+  globalThis.fetch = async (_url, options) => {
+    const { action, params } = JSON.parse(options.body);
+    if (action === "findNotes") queries.push(params.query);
+    const result = action === "findNotes" ? (params.query.includes("prop:ivl>=21") ? [1] : [1, 2, 3, 4]) : params.notes.map((id) => notes[id]);
+    return { ok: true, status: 200, json: async () => ({ result, error: null }) };
+  };
+
+  // Note 4 is a younger card for a second sense of a word already known.
+  assert.deepEqual(await getAnkiKnowledge(), { known: ["gehen"], learning: ["Haus"] });
+  assert.ok(queries.every((query) => query.includes(`note:"${ANKI_MODEL}"`)), "other notes are never read");
 });

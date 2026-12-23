@@ -1,4 +1,5 @@
 import { requestAnkiPermission, toAnkiTsvCell } from "./src/anki.js";
+import { isCheckFinished } from "./src/known-words.js";
 
 const LANGUAGES = [
   ["de", "German"], ["en", "English"], ["es", "Spanish"], ["fr", "French"], ["it", "Italian"],
@@ -290,7 +291,92 @@ function activateTab(name) {
   document.querySelectorAll(".panel").forEach((node) => node.classList.toggle("active", node.id === `tab-${name}`));
   if (name === "words") {
     loadVocabulary();
+    loadKnowledge();
     loadLapsedWords();
+  }
+}
+
+let levelCheck = null;
+
+async function loadKnowledge() {
+  const panel = $("#knowledge-panel");
+  // The word list behind the model is German; other languages keep the plain saved-words view.
+  panel.hidden = String(settings.learningLanguage || "").split("-")[0] !== "de";
+  if (panel.hidden) return;
+  try {
+    renderKnowledge((await runtimeMessage({ type: "GET_KNOWLEDGE" })).knowledge);
+  } catch (error) {
+    setSaveState(error.message, true);
+  }
+}
+
+function renderKnowledge(knowledge) {
+  const level = knowledge.level.toLocaleString("en");
+  $("#knowledge-level").textContent = knowledge.checked
+    ? `You know about ${level} of the most common German words.`
+    : `Assuming you know the ${level} most common words. A two-minute check makes this accurate.`;
+  $("#knowledge-anki").textContent = knowledge.ankiSyncedAt
+    ? `From Anki: ${knowledge.ankiKnown} known, ${knowledge.ankiLearning} still learning.`
+    : "Words you have learned in Anki can count as known too.";
+  $("#start-check").textContent = knowledge.checked ? "Check again" : "Check my level";
+}
+
+// The overlay keeps its own copy of each line's colours; a page without one simply is not listening.
+function announceKnowledge() {
+  tabMessage({ type: "KNOWLEDGE_CHANGED" }).catch(() => {});
+}
+
+function showLevelCheck(visible) {
+  $("#level-check").hidden = !visible;
+  $("#knowledge-summary").hidden = visible;
+}
+
+async function startLevelCheck() {
+  try {
+    const { items } = await runtimeMessage({ type: "START_LEVEL_CHECK" });
+    levelCheck = { items, answers: [] };
+    showLevelCheck(true);
+    showCheckWord();
+    $("#check-yes").focus();
+  } catch (error) {
+    setSaveState(error.message, true);
+  }
+}
+
+function showCheckWord() {
+  $("#check-word").textContent = levelCheck.items[levelCheck.answers.length].word;
+  $("#check-progress").value = levelCheck.answers.length / levelCheck.items.length;
+}
+
+async function answerCheckWord(known) {
+  if (!levelCheck) return;
+  const { items, answers } = levelCheck;
+  answers.push({ ...items[answers.length], known });
+  if (answers.length < items.length && !isCheckFinished(answers)) return showCheckWord();
+  levelCheck = null;
+  showLevelCheck(false);
+  try {
+    renderKnowledge((await runtimeMessage({ type: "FINISH_LEVEL_CHECK", answers })).knowledge);
+    setSaveState("Level saved.");
+    announceKnowledge();
+  } catch (error) {
+    setSaveState(error.message, true);
+  }
+  $("#start-check").focus();
+}
+
+async function syncAnkiKnowledge() {
+  const button = $("#sync-anki");
+  button.disabled = true;
+  setSaveState("Reading your TapGerman cards…");
+  try {
+    renderKnowledge((await runtimeMessage({ type: "SYNC_ANKI_KNOWLEDGE" })).knowledge);
+    setSaveState("Updated from Anki.");
+    announceKnowledge();
+  } catch (error) {
+    setSaveState(error.message, true);
+  } finally {
+    button.disabled = false;
   }
 }
 
@@ -528,6 +614,15 @@ async function init() {
     });
   }
   $("#export-words").addEventListener("click", exportVocabulary);
+  $("#start-check").addEventListener("click", startLevelCheck);
+  $("#check-yes").addEventListener("click", () => answerCheckWord(true));
+  $("#check-no").addEventListener("click", () => answerCheckWord(false));
+  $("#check-cancel").addEventListener("click", () => {
+    levelCheck = null;
+    showLevelCheck(false);
+    $("#start-check").focus();
+  });
+  $("#sync-anki").addEventListener("click", syncAnkiKnowledge);
   $("#test-anki").addEventListener("click", testAnki);
   $("#copy-diagnostics").addEventListener("click", copyDiagnostics);
   $("#open-demo").addEventListener("click", () => chrome.tabs.create({ url: chrome.runtime.getURL("demo.html") }));
